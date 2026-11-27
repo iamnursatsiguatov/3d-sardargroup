@@ -129,6 +129,7 @@ main{max-width:1240px;margin:0 auto;padding:clamp(28px,5vw,64px) clamp(16px,4vw,
 .logo span{font-size:13px;color:var(--muted);border-left:1px solid var(--line);padding-left:10px;line-height:1.2}
 .lockup{display:flex;align-items:center;gap:14px}.lk-x{color:var(--muted);font-size:18px;font-weight:300}.lk-bq{height:46px;width:auto;display:block}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .lk-bq{filter:brightness(1.6)}}:root[data-theme="dark"] .lk-bq{filter:brightness(1.6)}@media (max-width:520px){.top .demo{display:none}}
 .brands{display:flex;align-items:center;gap:14px;min-width:0}.bsep{width:1px;height:28px;background:var(--line)}.partner{height:36px;width:auto;display:block;border-radius:7px}@media (max-width:560px){.partner{height:28px}.brands{gap:10px}.demo{font-size:12px}}
+.sunon{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer}.sunctl{display:grid;gap:10px;margin-top:10px}.sunrow{display:flex;gap:10px;align-items:center}.sunrow input{flex:1;accent-color:var(--green)}.sunrow b{font-variant-numeric:tabular-nums;min-width:46px}.seg{display:flex;gap:6px;flex-wrap:wrap}.seg button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}#sunPlay{justify-self:start}
 </style>
 </head>
 <body>
@@ -178,6 +179,15 @@ main{max-width:1240px;margin:0 auto;padding:clamp(28px,5vw,64px) clamp(16px,4vw,
     <div class="panel-body">
       <h2 id="aptTitle"></h2>
       <p class="meta" id="aptMeta"></p>
+      <h3>Солнечный свет</h3>
+      <label class="sunon"><input type="checkbox" id="sunOn"> Включить солнце</label>
+      <div id="sunCtl" class="sunctl">
+        <div class="sunrow"><input type="range" id="sunT" min="5" max="22.5" step="0.25" value="11" aria-label="Время дня"><b id="sunLbl">11:00</b></div>
+        <div class="seg" id="sunSeason"><button type="button" data-s="summer" aria-pressed="true">Лето</button><button type="button" data-s="equinox" aria-pressed="false">Весна / осень</button><button type="button" data-s="winter" aria-pressed="false">Зима</button></div>
+        <button type="button" class="tbtn" id="sunPlay">▶ Прожить день</button>
+        <p class="fine" id="sunInfo"></p>
+        <p class="fine">Стороны света пока показаны для примера. Точно под каждую квартиру и этаж настроим по генплану ЖК.</p>
+      </div>
       <h3 id="styleHead">Стиль ремонта</h3>
       <div class="styles" id="styles" role="radiogroup" aria-labelledby="styleHead"></div>
       <div class="estimate">
@@ -1345,6 +1355,56 @@ FIT.post=function(apt){const list=[];apt.items.forEach(it0=>{const o=it0.__o;if(
       if(kill.some(k=>mx>=k.b.min.x-0.05&&mx<=k.b.max.x+0.05&&mz>=k.b.min.z-0.05&&mz<=k.b.max.z+0.05))kill.push({m,b});});
     kill.forEach(k=>{if(k.m.parent)k.m.parent.remove(k.m);});});};
 
+/* ===== sunlight through the windows: real sun position for Astana by time of day and season ===== */
+let SUNL,HEMI,FILL,SUNBALL=null;
+const SUNST={on:false,t:11,season:'summer',play:null};let CEILG=null;
+const SUN_LAT=51.17,SUN_LON=71.45,SUN_UTC=5,SEASONS={summer:{doy:172,name:'21 июня'},equinox:{doy:80,name:'21 марта'},winter:{doy:355,name:'21 декабря'}};
+function sunPos(t,season){const D=Math.PI/180,lat=SUN_LAT*D,doy=SEASONS[season].doy;
+  const dec=23.44*D*Math.sin(2*Math.PI*(284+doy)/365),Bq=2*Math.PI*(doy-81)/364,eot=9.87*Math.sin(2*Bq)-7.53*Math.cos(Bq)-1.5*Math.sin(Bq);
+  const solar=t+(SUN_LON/15-SUN_UTC)+eot/60,H=(solar-12)*15*D;
+  const el=Math.asin(Math.sin(lat)*Math.sin(dec)+Math.cos(lat)*Math.cos(dec)*Math.cos(H));
+  const az=Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(lat)-Math.tan(dec)*Math.cos(lat))+Math.PI;return {el,az};}
+function sunTimes(season){let rise=null,set=null;for(let t=3;t<=23;t+=1/60){const e=sunPos(t,season).el;if(e>0&&rise===null)rise=t;if(e>0)set=t;}return [rise,set];}
+const hhmm=t=>{const h=Math.floor(t+1e-6),m=Math.round((t-h)*60);return String(h).padStart(2,'0')+':'+String(m%60).padStart(2,'0');};
+const COMPASS=['северную','северо-восточную','восточную','юго-восточную','южную','юго-западную','западную','северо-западную'];
+function buildCeil(){if(CEILG){scene.remove(CEILG);CEILG.traverse(o=>{if(o.geometry)o.geometry.dispose();});CEILG=null;}if(!current)return;
+  CEILG=new THREE.Group();const mat=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
+  const rects=current.walls.concat(...current.floors);rects.forEach(r=>{const x0=Math.min(r[0],r[2])-0.02,x1=Math.max(r[0],r[2])+0.02,z0=Math.min(r[1],r[3])-0.02,z1=Math.max(r[1],r[3])+0.02;
+    const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,0.08,z1-z0),mat);m.position.set((x0+x1)/2,2.74,(z0+z1)/2);m.castShadow=true;m.receiveShadow=false;m.renderOrder=-1;CEILG.add(m);});
+  scene.add(CEILG);}
+function sunApply(){if(!SUNL)return;dirty=true;
+  if(!SUNST.on){sunBeams(null,false);if(SUNST.env!==undefined){scene.environment=SUNST.env;SUNST.env=undefined;}if(SUNBALL)SUNBALL.visible=false;SUNL.position.set(-7,11,6);SUNL.target.position.set(0,0,0);SUNL.intensity=1.35;SUNL.color.set(0xffe8cc);HEMI.intensity=0.16;HEMI.color.set(0xfff6ea);FILL.intensity=0.28;
+    renderer.toneMappingExposure=0.78;const sc=SUNL.shadow.camera;sc.left=-12;sc.right=12;sc.top=12;sc.bottom=-12;sc.far=45;sc.updateProjectionMatrix();if(CEILG)CEILG.visible=false;return;}
+  if(!CEILG||CEILG.userData.apt!==current){buildCeil();if(CEILG)CEILG.userData.apt=current;}CEILG.visible=true;if(!SUNBALL){SUNBALL=new THREE.Group();const b=new THREE.Mesh(new THREE.SphereGeometry(0.9,24,16),new THREE.MeshBasicMaterial({color:0xffd27a}));const h=new THREE.Mesh(new THREE.SphereGeometry(1.5,24,16),new THREE.MeshBasicMaterial({color:0xffcf6e,transparent:true,opacity:0.25,depthWrite:false}));SUNBALL.add(b,h);scene.add(SUNBALL);}
+  const {el,az}=sunPos(SUNST.t,SUNST.season),D=Math.PI/180,a=az+(current&&current.north||0)*D;
+  const [rise,set]=sunTimes(SUNST.season);$('#sunLbl').textContent=hhmm(SUNST.t);
+  if(el<=0.005){sunBeams(null,false);SUNBALL.visible=false;SUNL.intensity=0;HEMI.intensity=0.2;HEMI.color.set(0xb9c6e4);FILL.intensity=0.05;renderer.toneMappingExposure=0.7;
+    $('#sunInfo').textContent=`Солнце за горизонтом. ${SEASONS[SUNST.season].name}: восход в ${hhmm(rise)}, закат в ${hhmm(set)}.`;return;}
+  const k=Math.min(1,el/(32*D)),low=new THREE.Color(0xff8a3d),high=new THREE.Color(0xfff4e2);SUNL.color.copy(low.lerp(high,Math.pow(k,0.6)));
+  SUNL.intensity=3.6+2.6*Math.min(1,el/(18*D));HEMI.color.set(0xf3f1ec);HEMI.intensity=0.22;FILL.intensity=0.05;renderer.toneMappingExposure=0.82;
+  const R=40,dx=Math.sin(a),dz=-Math.cos(a);SUNL.position.set(dx*Math.cos(el)*R,Math.sin(el)*R,dz*Math.cos(el)*R);SUNL.target.position.set(0,0,0);SUNL.target.updateMatrixWorld();sunBeams(new THREE.Vector3(-dx*Math.cos(el),-Math.sin(el),-dz*Math.cos(el)),true);SUNBALL.visible=false;SUNBALL.position.set(dx*Math.cos(el)*16,Math.max(1.2,Math.sin(el)*16),dz*Math.cos(el)*16);SUNBALL.children[0].material.color.copy(SUNL.color);
+  const sc=SUNL.shadow.camera;sc.left=-14;sc.right=14;sc.top=14;sc.bottom=-14;sc.near=1;sc.far=90;sc.updateProjectionMatrix();
+  const dir=COMPASS[Math.round(((az/D)%360)/45)%8];
+  $('#sunInfo').textContent=`Солнце светит с ${dir.replace('ую','ой')} стороны, высота ${Math.round(el/D)}°. ${SEASONS[SUNST.season].name}: восход в ${hhmm(rise)}, закат в ${hhmm(set)}.`;}
+/* visible light beams through each window, toward the floor, only for windows the sun shines into */
+let BEAMS=null;
+function inFloor(x,z){return current.floors.some(fs=>fs.some(r=>x>=Math.min(r[0],r[2])&&x<=Math.max(r[0],r[2])&&z>=Math.min(r[1],r[3])&&z<=Math.max(r[1],r[3])));}
+function sunBeams(L,on){if(BEAMS){scene.remove(BEAMS);BEAMS.traverse(o=>{if(o.geometry)o.geometry.dispose();});BEAMS=null;}if(!on||!current)return;
+  BEAMS=new THREE.Group();const mat=new THREE.MeshBasicMaterial({color:SUNL.color.clone(),transparent:true,opacity:0.1,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+  const lh=Math.hypot(L.x,L.z);if(L.y>=-0.02||lh<1e-3){scene.add(BEAMS);return;}
+  (current.wins||[]).forEach(w=>{const x0=w[0],z0=w[1],x1=w[2],z1=w[3],mx=(x0+x1)/2,mz=(z0+z1)/2,tx=x1-x0,tz=z1-z0,tl=Math.hypot(tx,tz);if(tl<0.2)return;
+    let nx=-tz/tl,nz=tx/tl;const A=inFloor(mx+nx*0.35,mz+nz*0.35),Bk=inFloor(mx-nx*0.35,mz-nz*0.35);if(A===Bk)return;if(!A){nx=-nx;nz=-nz;}
+    if((L.x*nx+L.z*nz)/lh<0.12)return;
+    const inR=(fs,x,z)=>fs.some(r=>x>=Math.min(r[0],r[2])&&x<=Math.max(r[0],r[2])&&z>=Math.min(r[1],r[3])&&z<=Math.max(r[1],r[3]));
+    const room=current.floors.find(fs=>inR(fs,mx+nx*0.35,mz+nz*0.35));let maxH=0.3;const ux=L.x/lh,uz=L.z/lh;
+    for(let d=0.3;d<=6;d+=0.05){const ok=[[x0,z0],[x1,z1],[mx,mz]].every(([x,z])=>inR(room,x+nx*0.1+ux*d,z+nz*0.1+uz*d));if(!ok)break;maxH=d;}
+    const yTop=Math.min(2.3,wallH-0.03);if(yTop<1.5)return;const ys=[0.9,yTop],pts=[];[[x0,z0],[x1,z1]].forEach(([x,z])=>ys.forEach(y=>{let t=y/-L.y;const hor=t*lh;if(hor>maxH)t*=maxH/hor;pts.push([x,y,z],[x+L.x*t,y+L.y*t,z+L.z*t]);}));
+    // pts: a_lo,a_lo',a_hi,a_hi',b_lo,b_lo',b_hi,b_hi'
+    const P=pts,q=(a,b,c,d)=>[...P[a],...P[b],...P[c],...P[a],...P[c],...P[d]];
+    const pos=[].concat(q(0,1,3,2),q(4,5,7,6),q(0,1,5,4),q(2,3,7,6),q(1,3,7,5));
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));const m=new THREE.Mesh(g,mat);m.renderOrder=5;BEAMS.add(m);});
+  scene.add(BEAMS);}
+
 function buildFurn(apt){
   if(furnGroup){aptGroup.remove(furnGroup);furnGroup.traverse(o=>{if(o.geometry&&!o.geometry.__keep)o.geometry.dispose();});}
   const KS=KIT[styleKey];if(KS&&KS.init)KS.init();
@@ -1445,10 +1505,10 @@ function start(){
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=0.78;
   scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(38,1,0.1,200);
   scene.environment=studioEnv(renderer);
-  scene.add(new THREE.HemisphereLight(0xfff6ea,0x8a7a66,0.16));
+  HEMI=new THREE.HemisphereLight(0xfff6ea,0x8a7a66,0.16);scene.add(HEMI);
   const sun=new THREE.DirectionalLight(0xffe8cc,1.35);sun.position.set(-7,11,6);sun.castShadow=true;sun.shadow.mapSize.set(4096,4096);sun.shadow.normalBias=0.02;
-  const sc=sun.shadow.camera;sc.left=-12;sc.right=12;sc.top=12;sc.bottom=-12;sc.near=1;sc.far=45;sun.shadow.bias=-0.0006;scene.add(sun);
-  const fill=new THREE.DirectionalLight(0xe8eefc,0.28);fill.position.set(8,6,-6);scene.add(fill);
+  const sc=sun.shadow.camera;sc.left=-12;sc.right=12;sc.top=12;sc.bottom=-12;sc.near=1;sc.far=45;sun.shadow.bias=-0.0006;scene.add(sun);scene.add(sun.target);SUNL=sun;
+  const fill=new THREE.DirectionalLight(0xe8eefc,0.28);fill.position.set(8,6,-6);scene.add(fill);FILL=fill;
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(80,80),new THREE.ShadowMaterial({opacity:0.16}));ground.rotation.x=-Math.PI/2;ground.position.y=-0.21;ground.receiveShadow=true;scene.add(ground);
   makeMaterials();bindControls();
   if('ResizeObserver' in window)new ResizeObserver(resize).observe($('#stage'));else window.addEventListener('resize',resize);
@@ -1489,7 +1549,7 @@ $('#backBtn').addEventListener('click',()=>{$('#viewer').hidden=true;$('#catalog
 $('#resetBtn').addEventListener('click',()=>{if(started)resetView();});
 $('#lblBtn').addEventListener('click',()=>{const L=$('#labels'),off=!L.hidden;L.hidden=off;const t=$('#lblBtn');t.setAttribute('aria-pressed',off?'true':'false');t.textContent=off?'Показать подписи':'Скрыть подписи';});
 $('#topBtn').addEventListener('click',()=>{if(!started)return;const on=$('#topBtn').getAttribute('aria-pressed')!=='true';if(on){goal.phi=0.05;goal.theta=0;goal.tx=0;goal.tz=0;goal.r=fitR*1.05;setTop(true);}else resetView();hideHint();});
-$('#wallBtn').addEventListener('click',()=>{if(!started)return;lowWalls=!lowWalls;wallH=lowWalls?1.1:2.7;$('#wallBtn').setAttribute('aria-pressed',lowWalls?'true':'false');$('#wallBtn').textContent=lowWalls?'Поднять стены':'Срезать стены';buildWalls(current);});
+$('#wallBtn').addEventListener('click',()=>{if(!started)return;lowWalls=!lowWalls;wallH=lowWalls?1.1:2.7;$('#wallBtn').setAttribute('aria-pressed',lowWalls?'true':'false');$('#wallBtn').textContent=lowWalls?'Поднять стены':'Срезать стены';buildWalls(current);if(typeof sunApply==='function')sunApply();});
 let toastT=null;
 function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{t.hidden=true;},3200);}
 $('#saveBtn').addEventListener('click',()=>{if(!current)return;const s=loadSaved();s[current.id]=styleKey;
@@ -1504,6 +1564,15 @@ $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal();}
 $('#mSend').addEventListener('click',()=>{const digits=($('#fPhone').value.match(/\d/g)||[]).length;if(digits<10){$('#fErr').hidden=false;$('#fPhone').focus();return;}
   const nm=$('#fName').value.trim();$('#doneSummary').textContent=(nm?nm+'. ':'')+summary();$('#formView').hidden=true;$('#doneView').hidden=false;$('#mClose').focus();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden)closeModal();});
+const _bfS=buildFurn;buildFurn=function(a){_bfS(a);CEILG&&CEILG.userData.apt!==current&&(CEILG.userData.apt=null);if(SUNST.on)sunApply();};
+$('#sunOn').addEventListener('change',e=>{SUNST.on=e.target.checked;sunApply();});
+const sunOnNow=()=>{if(!SUNST.on){SUNST.on=true;$('#sunOn').checked=true;}};
+$('#sunT').addEventListener('input',e=>{sunOnNow();SUNST.t=+e.target.value;sunApply();});
+document.querySelectorAll('#sunSeason button').forEach(b=>b.addEventListener('click',()=>{SUNST.season=b.dataset.s;document.querySelectorAll('#sunSeason button').forEach(x=>x.setAttribute('aria-pressed',x===b));sunOnNow();sunApply();}));
+$('#sunPlay').addEventListener('click',()=>{if(SUNST.play){clearInterval(SUNST.play);SUNST.play=null;$('#sunPlay').textContent='▶ Прожить день';return;}
+  sunOnNow();const [rise,set]=sunTimes(SUNST.season);SUNST.t=Math.max(5,Math.floor((rise-0.25)*4)/4);$('#sunPlay').textContent='■ Стоп';
+  SUNST.play=setInterval(()=>{SUNST.t+=0.1;if(SUNST.t>Math.min(22.5,set+0.4)){clearInterval(SUNST.play);SUNST.play=null;$('#sunPlay').textContent='▶ Прожить день';}$('#sunT').value=SUNST.t;sunApply();},90);});
+
 renderCatalog();
 })();
 
